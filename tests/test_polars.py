@@ -1177,6 +1177,246 @@ def test_all_mismatch_ignore_matching_cols_no_cols_matching():
     )
 
 
+def test_all_mismatch_ignore_matching_cols_no_cols_matching_abs_tol_float():
+    data1 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.45,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1,2017-01-01
+    10000001236,1345,George Bluth,,2017-01-01
+    10000001237,123456,Bob Loblaw,345.12,2017-01-01
+    10000001239,1.05,Lucille Bluth,,2017-01-01
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+
+    data2 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.4,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1.04,2017-01-01
+    10000001236,1345,George Bluth,1,
+    10000001237,123456,Robert Loblaw,345.12,
+    10000001238,1.05,Loose Seal Bluth,111,
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+    df1 = pl.read_csv(io.StringIO(data1), separator=",")
+    df2 = pl.read_csv(io.StringIO(data2), separator=",")
+    compare = PolarsCompare(df1, df2, "acct_id", abs_tol=0.05)
+
+    output = compare.all_mismatch()
+    assert output.shape[0] == 2
+    assert output.shape[1] == 9
+
+    assert (output["name_df1"] != output["name_df2"]).sum() == 1
+    assert (~(output["name_df1"] != output["name_df2"])).sum() == 1
+
+    assert (output["dollar_amt_df1"] != output["dollar_amt_df2"]).sum() == 0
+    assert (~(output["dollar_amt_df1"] != output["dollar_amt_df2"])).sum() == 2
+
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 1
+    )
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2))[
+            "acct_id"
+        ].count()
+        == 1
+    )
+
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 2
+    )
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2))[
+            "acct_id"
+        ].count()
+        == 0
+    )
+
+
+def test_all_mismatch_ignore_matching_cols_no_cols_matching_abs_tol_dict():
+    data1 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.45,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1,2017-01-01
+    10000001236,1345,George Bluth,,2017-01-01
+    10000001237,123456,Bob Loblaw,345.12,2017-01-01
+    10000001239,1.05,Lucille Bluth,,2017-01-01
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+
+    data2 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.4,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1.05,2017-01-01
+    10000001236,1345,George Bluth,1,
+    10000001237,123456,Robert Loblaw,345.12,
+    10000001238,1.05,Loose Seal Bluth,111,
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+    df1 = pl.read_csv(io.StringIO(data1), separator=",")
+    df2 = pl.read_csv(io.StringIO(data2), separator=",")
+    compare = PolarsCompare(df1, df2, "acct_id", abs_tol={"dollar_amt": 0.05})
+
+    output = compare.all_mismatch()
+    compare.report()
+
+    assert output.shape[0] == 3
+    assert output.shape[1] == 9
+
+    assert (output["name_df1"] != output["name_df2"]).sum() == 1
+    assert (~(output["name_df1"] != output["name_df2"])).sum() == 2
+
+    assert (output["dollar_amt_df1"] != output["dollar_amt_df2"]).sum() == 0
+    assert (~(output["dollar_amt_df1"] != output["dollar_amt_df2"])).sum() == 3
+
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 2
+    )
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2))[
+            "acct_id"
+        ].count()
+        == 1
+    )
+
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 2
+    )
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2))[
+            "acct_id"
+        ].count()
+        == 1
+    )
+
+
+def test_all_mismatch_ignore_matching_cols_no_cols_matching_rel_tol_float():
+    data1 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.45,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1,2017-01-01
+    10000001236,1345,George Bluth,,2017-01-01
+    10000001237,123456,Bob Loblaw,345.12,2017-01-01
+    10000001239,1.05,Lucille Bluth,,2017-01-01
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+
+    data2 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.4,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1.04,2017-01-01
+    10000001236,1345,George Bluth,1,
+    10000001237,123456,Robert Loblaw,345.12,
+    10000001238,1.05,Loose Seal Bluth,111,
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+    df1 = pl.read_csv(io.StringIO(data1), separator=",")
+    df2 = pl.read_csv(io.StringIO(data2), separator=",")
+    compare = PolarsCompare(df1, df2, "acct_id", rel_tol=0.1)
+
+    output = compare.all_mismatch()
+    assert output.shape[0] == 2
+    assert output.shape[1] == 9
+
+    assert (output["name_df1"] != output["name_df2"]).sum() == 1
+    assert (~(output["name_df1"] != output["name_df2"])).sum() == 1
+
+    assert (output["dollar_amt_df1"] != output["dollar_amt_df2"]).sum() == 0
+    assert (~(output["dollar_amt_df1"] != output["dollar_amt_df2"])).sum() == 2
+
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 1
+    )
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2))[
+            "acct_id"
+        ].count()
+        == 1
+    )
+
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 2
+    )
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2))[
+            "acct_id"
+        ].count()
+        == 0
+    )
+
+
+def test_all_mismatch_ignore_matching_cols_no_cols_matching_rel_tol_dict():
+    data1 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.45,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1,2017-01-01
+    10000001236,1345,George Bluth,,2017-01-01
+    10000001237,123456,Bob Loblaw,345.12,2017-01-01
+    10000001239,1.05,Lucille Bluth,,2017-01-01
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+
+    data2 = """acct_id,dollar_amt,name,float_fld,date_fld
+    10000001234,123.4,George Maharis,14530.1555,2017-01-01
+    10000001235,0.45,Michael Bluth,1.05,2017-01-01
+    10000001236,1345,George Bluth,1,
+    10000001237,123456,Robert Loblaw,345.12,
+    10000001238,1.05,Loose Seal Bluth,111,
+    10000001240,123.45,George Maharis,14530.1555,2017-01-02
+    """
+    df1 = pl.read_csv(io.StringIO(data1), separator=",")
+    df2 = pl.read_csv(io.StringIO(data2), separator=",")
+    compare = PolarsCompare(df1, df2, "acct_id", rel_tol={"dollar_amt": 0.05})
+
+    output = compare.all_mismatch()
+    compare.report()
+
+    assert output.shape[0] == 3
+    assert output.shape[1] == 9
+
+    assert (output["name_df1"] != output["name_df2"]).sum() == 1
+    assert (~(output["name_df1"] != output["name_df2"])).sum() == 2
+
+    assert (output["dollar_amt_df1"] != output["dollar_amt_df2"]).sum() == 0
+    assert (~(output["dollar_amt_df1"] != output["dollar_amt_df2"])).sum() == 3
+
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 2
+    )
+    assert (
+        output.filter(pl.col.float_fld_df1.eq_missing(pl.col.float_fld_df2))[
+            "acct_id"
+        ].count()
+        == 1
+    )
+
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2).not_())[
+            "acct_id"
+        ].count()
+        == 2
+    )
+    assert (
+        output.filter(pl.col.date_fld_df1.eq_missing(pl.col.date_fld_df2))[
+            "acct_id"
+        ].count()
+        == 1
+    )
+
+
 MAX_DIFF_DF = pl.DataFrame(
     {
         "base": [1, 1, 1, 1, 1],
