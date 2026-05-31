@@ -34,9 +34,8 @@ jobs:
       - name: Install edgetest
         shell: bash -el {0}
         run: |
-          conda install pip
-          conda install edgetest edgetest-conda
-          python -m pip install ."[spark, qa, tests, tests-spark]"
+          conda install pip edgetest edgetest-conda
+          python -m pip install ".[spark, qa, tests, tests-spark]"
 
       - name: Run edgetest
         shell: bash -el {0}
