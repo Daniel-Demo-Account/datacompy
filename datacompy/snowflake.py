@@ -62,6 +62,7 @@ from datacompy.base import (
     get_column_tolerance,
     render,
     save_html_report,
+    validate_sql_identifier,
     validate_tolerance_parameter,
 )
 from datacompy.comparator import (
@@ -209,6 +210,7 @@ class SnowflakeCompare(BaseCompare):
         else:
             self._df1 = df
             self.df1_name = df_name.upper() if df_name else "DF1"
+        validate_sql_identifier(self.df1_name, "df1_name")
         self._validate_dataframe(self.df1_name, "df1")
 
     @property
@@ -230,6 +232,7 @@ class SnowflakeCompare(BaseCompare):
         else:
             self._df2 = df
             self.df2_name = df_name.upper() if df_name else "DF2"
+        validate_sql_identifier(self.df2_name, "df2_name")
         self._validate_dataframe(self.df2_name, "df2")
 
     def _set_and_validate_sensitive_columns(

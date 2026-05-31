@@ -39,6 +39,7 @@ from datacompy.base import (
     render,
     save_html_report,
     temp_column_name,
+    validate_sql_identifier,
     validate_tolerance_parameter,
 )
 from datacompy.comparator import (
@@ -178,6 +179,8 @@ class SparkSQLCompare(BaseCompare):
         self.df2 = df2
         self.df1_name = df1_name
         self.df2_name = df2_name
+        validate_sql_identifier(self.df1_name, "df1_name")
+        validate_sql_identifier(self.df2_name, "df2_name")
         self.abs_tol = abs_tol
         self.rel_tol = rel_tol
         self.ignore_spaces = ignore_spaces

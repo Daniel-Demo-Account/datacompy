@@ -22,8 +22,10 @@ two dataframes.
 """
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections import Counter
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -280,13 +282,22 @@ def _resolve_template_path(template_name: str) -> tuple[str, str]:
 
     # Handle absolute paths
     if template_path.is_absolute():
-        if not template_path.exists():
+        resolved = template_path.resolve()
+        if not resolved.exists():
             raise FileNotFoundError(f"Template file not found: {template_path}")
-        return str(template_path.parent), template_path.name
+        return str(resolved.parent), resolved.name
 
     # Handle relative paths in templates directory
     template_dir = str(Path(__file__).parent / "templates")
     template_file = str(template_path)
+
+    # Prevent path traversal in relative template paths
+    resolved = (Path(template_dir) / template_file).resolve()
+    if not resolved.is_relative_to(Path(template_dir).resolve()):
+        raise ValueError(
+            f"Template path escapes the templates directory: {template_file!r}"
+        )
+
     full_path = Path(template_dir) / template_file
 
     # Try different file variations in order:
@@ -389,7 +400,7 @@ def save_html_report(report: str, html_file: str | Path) -> None:
     html_file.parent.mkdir(parents=True, exist_ok=True)
 
     # Create a simple HTML template with the report in a pre tag
-    html_content = f"""<html><head><title>DataComPy Report</title></head><body><pre>{report}</pre></body></html>"""
+    html_content = f"""<html><head><title>DataComPy Report</title></head><body><pre>{html_escape(report)}</pre></body></html>"""
     # Save the HTML file
     html_file.write_text(html_content, encoding="utf-8")
 
@@ -531,3 +542,33 @@ def validate_tolerance_parameter(
         return result
 
     raise TypeError(f"{param_name} must be a float or dictionary")
+
+
+_SAFE_SQL_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def validate_sql_identifier(value: str, param_name: str) -> None:
+    """Validate that a value is safe to use as a SQL identifier component.
+
+    Prevents SQL injection by rejecting values containing characters
+    that could alter SQL query structure (e.g. quotes, semicolons,
+    parentheses, whitespace).
+
+    Parameters
+    ----------
+    value : str
+        The identifier value to validate.
+    param_name : str
+        Name of the parameter for error messages.
+
+    Raises
+    ------
+    ValueError
+        If the value contains characters other than ``[A-Za-z0-9_]``.
+    """
+    if not _SAFE_SQL_IDENTIFIER_RE.match(value):
+        raise ValueError(
+            f"{param_name} contains characters that are not allowed in SQL "
+            f"identifiers: {value!r}. "
+            f"Only alphanumeric characters and underscores are permitted."
+        )
