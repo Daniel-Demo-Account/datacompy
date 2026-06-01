@@ -2638,3 +2638,176 @@ def test_sensitive_columns_numeric_types_with_tolerance():
     assert compare.intersect_rows[0, "c_df1"] == "*******"
     assert compare.intersect_rows[0, "c_df2"] == "*******"
     assert compare.intersect_rows[0, "c_match"]
+
+
+class TestPolarsCompareSensitiveColumns:
+    """Comprehensive tests for hide_sensitive_columns, reveal_sensitive_columns, and sensitive_columns property."""
+
+    def test_hide_sensitive_columns_basic(self):
+        """Hide a single column and verify it's replaced with '*******' in intersect_rows, df1_unq_rows, df2_unq_rows."""
+        df1 = pl.DataFrame({"a": [1, 1], "b": [2, 0]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [2, 0]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+
+        # Original df should not be mutated
+        assert compare.df1[0, "b"] == 2
+        assert compare.df1[1, "b"] == 0
+
+        # intersect_rows hidden
+        assert compare.intersect_rows[0, "b_df1"] == "*******"
+        assert compare.intersect_rows[0, "b_df2"] == "*******"
+
+        # df1_unq_rows hidden
+        assert len(compare.df1_unq_rows) == 1
+        assert compare.df1_unq_rows[0, "b"] == "*******"
+
+        # df2_unq_rows hidden
+        assert len(compare.df2_unq_rows) == 1
+        assert compare.df2_unq_rows[0, "b"] == "*******"
+
+    def test_hide_multiple_sensitive_columns(self):
+        """Hide multiple columns simultaneously."""
+        df1 = pl.DataFrame({"a": [1, 3], "b": ["bruh", "67"], "c": [3, 6]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": ["hello", "yo"], "d": [4, 7]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b", "c"])
+
+        # Original dfs not mutated
+        assert compare.df1[0, "b"] == "bruh"
+        assert compare.df1[0, "c"] == 3
+
+        # df1_unq_rows
+        assert compare.df1_unq_rows[0, "b"] == "*******"
+        assert compare.df1_unq_rows[0, "c"] == "*******"
+
+        # df2_unq_rows — "c" not in df2, so only "b" hidden
+        assert compare.df2_unq_rows[0, "b"] == "*******"
+        assert compare.df2_unq_rows[0, "d"] == 7
+
+        # intersect_rows
+        assert compare.intersect_rows[0, "b_df1"] == "*******"
+        assert compare.intersect_rows[0, "b_df2"] == "*******"
+        assert compare.intersect_rows[0, "c_df1"] == "*******"
+
+    def test_hide_sensitive_columns_empty_list(self):
+        """Passing [] should be normalized to None and be a NOP."""
+        df1 = pl.DataFrame({"a": [1, 1], "b": [2, 0]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [2, 0]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns([])
+
+        assert compare.sensitive_columns is None
+        # Data unchanged
+        assert compare.intersect_rows[0, "b_df1"] == 2
+        assert compare.intersect_rows[0, "b_df2"] == 2
+
+    def test_hide_sensitive_columns_column_not_in_dataframes(self, caplog):
+        """Columns not in either df should trigger a warning but not fail."""
+        df1 = pl.DataFrame({"a": [1, 1], "b": [2, 0]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [2, 0]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        with caplog.at_level(logging.WARNING):
+            compare.hide_sensitive_columns(["c"])
+            assert (
+                "sensitive columns not found in either df1 or df2 will be ignored: ['c']"
+                in caplog.text
+            )
+        # Data should remain unchanged since column 'c' doesn't exist
+        assert compare.intersect_rows[0, "b_df1"] == 2
+
+    def test_hide_sensitive_columns_duplicate_columns(self):
+        """Passing duplicate column names should raise ValueError."""
+        df1 = pl.DataFrame({"a": [1], "b": [2]})
+        df2 = pl.DataFrame({"a": [1], "b": [2]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        with pytest.raises(ValueError, match=r"duplicate columns: {'b'}"):
+            compare.hide_sensitive_columns(["b", "b"])
+
+    def test_hide_sensitive_columns_already_hidden(self):
+        """Attempting to hide when already hidden should raise ValueError."""
+        df1 = pl.DataFrame({"a": [1, 1], "b": [2, 0]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [2, 0]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+        with pytest.raises(
+            ValueError,
+            match=re.escape(
+                "sensitive columns are already hidden, call reveal_sensitive_columns() first"
+            ),
+        ):
+            compare.hide_sensitive_columns(["a"])
+
+    def test_reveal_sensitive_columns_basic(self):
+        """After hiding, calling reveal should restore original values and re-run comparison."""
+        df1 = pl.DataFrame({"a": [1, 1], "b": [2, 0]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [2, 0]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+        compare.reveal_sensitive_columns()
+
+        # sensitive_columns should be None after reveal
+        assert compare.sensitive_columns is None
+
+        # Data should be restored
+        assert compare.intersect_rows[0, "b_df1"] == 2
+        assert compare.intersect_rows[0, "b_df2"] == 2
+
+        # column_stats should be repopulated
+        assert len(compare.column_stats) > 0
+
+    def test_reveal_sensitive_columns_when_none(self):
+        """Revealing when no columns are hidden should be a NOP (no re-comparison)."""
+        df1 = pl.DataFrame({"a": [1], "b": [2]})
+        df2 = pl.DataFrame({"a": [1], "b": [2]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        original_stats = list(compare.column_stats)
+        compare.reveal_sensitive_columns()
+        # Should be the same — no re-comparison happened
+        assert compare.column_stats == original_stats
+
+    def test_sensitive_columns_property(self):
+        """Verify the sensitive_columns property returns the correct list."""
+        df1 = pl.DataFrame({"a": [1], "b": [2]})
+        df2 = pl.DataFrame({"a": [1], "b": [2]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+
+        # Initially None
+        assert compare.sensitive_columns is None
+
+        compare.hide_sensitive_columns(["b"])
+        assert compare.sensitive_columns == ["b"]
+
+        compare.reveal_sensitive_columns()
+        assert compare.sensitive_columns is None
+
+    def test_sensitive_columns_with_suffixes(self):
+        """Verify columns with _df1 and _df2 suffixes in intersect_rows are also hidden."""
+        df1 = pl.DataFrame({"a": [1, 1], "b": [2, 0]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [2, 0]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+
+        # Both suffixed columns should be hidden
+        assert compare.intersect_rows[0, "b_df1"] == "*******"
+        assert compare.intersect_rows[0, "b_df2"] == "*******"
+        # Match column should still be present and accessible
+        assert "b_match" in compare.intersect_rows.columns
+
+    def test_hide_sensitive_columns_polars(self):
+        """Verify Polars-specific implementation using with_columns and pl.lit."""
+        df1 = pl.DataFrame({"a": [1, 2], "b": [10, 20], "c": [1.1, 2.2]})
+        df2 = pl.DataFrame({"a": [1, 2], "b": [10, 20], "c": [1.1, 2.2]})
+        compare = PolarsCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b", "c"])
+
+        # Original df not mutated
+        assert not isinstance(compare.df1[0, "b"], str)
+        assert not isinstance(compare.df1[0, "c"], str)
+
+        # intersect_rows should have string "*******" values
+        assert compare.intersect_rows[0, "b_df1"] == "*******"
+        assert compare.intersect_rows[0, "c_df1"] == "*******"
+
+        # Verify report renders
+        compare.report()

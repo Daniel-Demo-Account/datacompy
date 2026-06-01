@@ -2878,3 +2878,224 @@ def test_unq_rows_clean_columns_regression_288(spark_session):
     assert set(compare.df1_unq_rows.columns) == set(df1.columns)
     assert "_merge_right" not in compare.df1_unq_rows.columns
     assert "_merge_left" not in compare.df1_unq_rows.columns
+
+
+class TestSparkCompareSensitiveColumns:
+    """Comprehensive tests for hide_sensitive_columns, reveal_sensitive_columns, and sensitive_columns property."""
+
+    def test_hide_sensitive_columns_basic(self, spark_session):
+        """Hide a single column and verify it's replaced with '*******' in intersect_rows, df1_unq_rows, df2_unq_rows."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+
+        # Original df should not be mutated
+        df1_pd = compare.df1.toPandas()
+        assert df1_pd.loc[0, "b"] == 2
+        assert df1_pd.loc[1, "b"] == 0
+
+        # intersect_rows hidden
+        ir = compare.intersect_rows.toPandas().reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+
+        # df1_unq_rows hidden
+        df1_unq = compare.df1_unq_rows.toPandas().reset_index(drop=True)
+        assert len(df1_unq) == 1
+        assert df1_unq.loc[0, "b"] == "*******"
+
+        # df2_unq_rows hidden
+        df2_unq = compare.df2_unq_rows.toPandas().reset_index(drop=True)
+        assert len(df2_unq) == 1
+        assert df2_unq.loc[0, "b"] == "*******"
+
+    def test_hide_multiple_sensitive_columns(self, spark_session):
+        """Hide multiple columns simultaneously."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": "bruh", "c": 3}, {"a": 3, "b": "67", "c": 6}])
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": "hello", "d": 4}, {"a": 2, "b": "yo", "d": 7}])
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b", "c"])
+
+        # Original dfs not mutated
+        df1_pd = compare.df1.toPandas()
+        assert df1_pd.loc[0, "b"] == "bruh"
+        assert df1_pd.loc[0, "c"] == 3
+
+        # df1_unq_rows
+        df1_unq = compare.df1_unq_rows.toPandas().reset_index(drop=True)
+        assert df1_unq.loc[0, "b"] == "*******"
+        assert df1_unq.loc[0, "c"] == "*******"
+
+        # df2_unq_rows — "c" not in df2, so only "b" hidden
+        df2_unq = compare.df2_unq_rows.toPandas().reset_index(drop=True)
+        assert df2_unq.loc[0, "b"] == "*******"
+        assert df2_unq.loc[0, "d"] == 7
+
+        # intersect_rows
+        ir = compare.intersect_rows.toPandas().reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+        assert ir.loc[0, "c_df1"] == "*******"
+
+    def test_hide_sensitive_columns_empty_list(self, spark_session):
+        """Passing [] should be normalized to None and be a NOP."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns([])
+
+        assert compare.sensitive_columns is None
+        # Data unchanged
+        ir = compare.intersect_rows.toPandas().reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == 2
+        assert ir.loc[0, "b_df2"] == 2
+
+    def test_hide_sensitive_columns_column_not_in_dataframes(
+        self, spark_session, caplog
+    ):
+        """Columns not in either df should trigger a warning but not fail."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        with caplog.at_level(logging.WARNING):
+            compare.hide_sensitive_columns(["c"])
+            assert (
+                "sensitive columns not found in either df1 or df2 will be ignored: ['c']"
+                in caplog.text
+            )
+        # Data should remain unchanged since column 'c' doesn't exist
+        ir = compare.intersect_rows.toPandas().reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == 2
+
+    def test_hide_sensitive_columns_duplicate_columns(self, spark_session):
+        """Passing duplicate column names should raise ValueError."""
+        df1 = spark_session.createDataFrame(pd.DataFrame([{"a": 1, "b": 2}]))
+        df2 = spark_session.createDataFrame(pd.DataFrame([{"a": 1, "b": 2}]))
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        with pytest.raises(ValueError, match=r"duplicate columns: {'b'}"):
+            compare.hide_sensitive_columns(["b", "b"])
+
+    def test_hide_sensitive_columns_already_hidden(self, spark_session):
+        """Attempting to hide when already hidden should raise ValueError."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+        with pytest.raises(
+            ValueError,
+            match=re.escape(
+                "sensitive columns are already hidden, call reveal_sensitive_columns() first"
+            ),
+        ):
+            compare.hide_sensitive_columns(["a"])
+
+    def test_reveal_sensitive_columns_basic(self, spark_session):
+        """After hiding, calling reveal should restore original values and re-run comparison."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+        compare.reveal_sensitive_columns()
+
+        # sensitive_columns should be None after reveal
+        assert compare.sensitive_columns is None
+
+        # Data should be restored
+        ir = compare.intersect_rows.toPandas().reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == 2
+        assert ir.loc[0, "b_df2"] == 2
+
+        # column_stats should be repopulated
+        assert len(compare.column_stats) > 0
+
+    def test_reveal_sensitive_columns_when_none(self, spark_session):
+        """Revealing when no columns are hidden should be a NOP (no re-comparison)."""
+        df1 = spark_session.createDataFrame(pd.DataFrame([{"a": 1, "b": 2}]))
+        df2 = spark_session.createDataFrame(pd.DataFrame([{"a": 1, "b": 2}]))
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        original_stats = list(compare.column_stats)
+        compare.reveal_sensitive_columns()
+        # Should be the same — no re-comparison happened
+        assert compare.column_stats == original_stats
+
+    def test_sensitive_columns_property(self, spark_session):
+        """Verify the sensitive_columns property returns the correct list."""
+        df1 = spark_session.createDataFrame(pd.DataFrame([{"a": 1, "b": 2}]))
+        df2 = spark_session.createDataFrame(pd.DataFrame([{"a": 1, "b": 2}]))
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+
+        # Initially None
+        assert compare.sensitive_columns is None
+
+        compare.hide_sensitive_columns(["b"])
+        assert compare.sensitive_columns == ["b"]
+
+        compare.reveal_sensitive_columns()
+        assert compare.sensitive_columns is None
+
+    def test_sensitive_columns_with_suffixes(self, spark_session):
+        """Verify columns with _df1 and _df2 suffixes in intersect_rows are also hidden."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+
+        ir = compare.intersect_rows.toPandas().reset_index(drop=True)
+        # Both suffixed columns should be hidden
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+        # Match column should still be present and accessible
+        assert "b_match" in compare.intersect_rows.columns
+
+    def test_hide_sensitive_columns_spark(self, spark_session):
+        """Verify Spark DataFrame handling with select and lit."""
+        df1 = spark_session.createDataFrame(
+            pd.DataFrame({"a": [1, 2], "b": [10, 20], "c": [1.1, 2.2]})
+        )
+        df2 = spark_session.createDataFrame(
+            pd.DataFrame({"a": [1, 2], "b": [10, 20], "c": [1.1, 2.2]})
+        )
+        compare = SparkSQLCompare(spark_session, df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b", "c"])
+
+        # Original df not mutated
+        df1_pd = compare.df1.toPandas()
+        assert not isinstance(df1_pd.loc[0, "b"], str)
+        assert not isinstance(df1_pd.loc[0, "c"], str)
+
+        # intersect_rows should have string "*******" values
+        ir = compare.intersect_rows.toPandas().reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "c_df1"] == "*******"
+
+        # Verify report renders
+        compare.report()

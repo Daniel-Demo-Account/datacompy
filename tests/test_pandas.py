@@ -2661,3 +2661,221 @@ def test_columns_with_mismatches_on_index():
     result = compare.columns_with_mismatches()
     # When on_index=True, join_columns is empty, so all mismatching columns should be returned
     assert result == ["age"]
+
+
+class TestPandasCompareSensitiveColumns:
+    """Comprehensive tests for hide_sensitive_columns, reveal_sensitive_columns, and sensitive_columns property."""
+
+    def test_hide_sensitive_columns_basic(self):
+        """Hide a single column and verify it's replaced with '*******' in intersect_rows, df1_unq_rows, df2_unq_rows."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+
+        # Original df should not be mutated
+        assert compare.df1.loc[0, "b"] == 2
+        assert compare.df1.loc[1, "b"] == 0
+
+        # intersect_rows hidden
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+
+        # df1_unq_rows hidden
+        assert len(compare.df1_unq_rows) == 1
+        assert compare.df1_unq_rows.reset_index(drop=True).loc[0, "b"] == "*******"
+
+        # df2_unq_rows hidden
+        assert len(compare.df2_unq_rows) == 1
+        assert compare.df2_unq_rows.reset_index(drop=True).loc[0, "b"] == "*******"
+
+    def test_hide_multiple_sensitive_columns(self):
+        """Hide multiple columns simultaneously."""
+        df1 = pd.DataFrame([{"a": 1, "b": "bruh", "c": 3}, {"a": 3, "b": "67", "c": 6}])
+        df2 = pd.DataFrame(
+            [{"a": 1, "b": "hello", "d": 4}, {"a": 2, "b": "yo", "d": 7}]
+        )
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b", "c"])
+
+        # Original dfs not mutated
+        assert compare.df1.loc[0, "b"] == "bruh"
+        assert compare.df1.loc[0, "c"] == 3
+
+        # df1_unq_rows
+        df1_unq = compare.df1_unq_rows.reset_index(drop=True)
+        assert df1_unq.loc[0, "b"] == "*******"
+        assert df1_unq.loc[0, "c"] == "*******"
+
+        # df2_unq_rows — "c" not in df2, so only "b" hidden
+        df2_unq = compare.df2_unq_rows.reset_index(drop=True)
+        assert df2_unq.loc[0, "b"] == "*******"
+        assert df2_unq.loc[0, "d"] == 7
+
+        # intersect_rows
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+        assert ir.loc[0, "c"] == "*******"
+
+    def test_hide_sensitive_columns_empty_list(self):
+        """Passing [] should be normalized to None and be a NOP."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns([])
+
+        assert compare.sensitive_columns is None
+        # Data unchanged
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == 2
+        assert ir.loc[0, "b_df2"] == 2
+
+    def test_hide_sensitive_columns_column_not_in_dataframes(self, caplog):
+        """Columns not in either df should trigger a warning but not fail."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        with caplog.at_level(logging.WARNING):
+            compare.hide_sensitive_columns(["c"])
+            assert (
+                "sensitive columns not found in either df1 or df2 will be ignored: ['c']"
+                in caplog.text
+            )
+        # Data should remain unchanged since column 'c' doesn't exist
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == 2
+
+    def test_hide_sensitive_columns_duplicate_columns(self):
+        """Passing duplicate column names should raise ValueError."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        with pytest.raises(ValueError, match=r"duplicate columns: {'b'}"):
+            compare.hide_sensitive_columns(["b", "b"])
+
+    def test_hide_sensitive_columns_already_hidden(self):
+        """Attempting to hide when already hidden should raise ValueError."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+        with pytest.raises(
+            ValueError,
+            match=re.escape(
+                "sensitive columns are already hidden, call reveal_sensitive_columns() first"
+            ),
+        ):
+            compare.hide_sensitive_columns(["a"])
+
+    def test_reveal_sensitive_columns_basic(self):
+        """After hiding, calling reveal should restore original values and re-run comparison."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+        compare.reveal_sensitive_columns()
+
+        # sensitive_columns should be None after reveal
+        assert compare.sensitive_columns is None
+
+        # Data should be restored
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == 2
+        assert ir.loc[0, "b_df2"] == 2
+
+        # column_stats should be repopulated
+        assert len(compare.column_stats) > 0
+
+    def test_reveal_sensitive_columns_when_none(self):
+        """Revealing when no columns are hidden should be a NOP (no re-comparison)."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        original_stats = list(compare.column_stats)
+        compare.reveal_sensitive_columns()
+        # Should be the same object — no re-comparison happened
+        assert compare.column_stats == original_stats
+
+    def test_sensitive_columns_property(self):
+        """Verify the sensitive_columns property returns the correct list."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+
+        # Initially None
+        assert compare.sensitive_columns is None
+
+        compare.hide_sensitive_columns(["b"])
+        assert compare.sensitive_columns == ["b"]
+
+        compare.reveal_sensitive_columns()
+        assert compare.sensitive_columns is None
+
+    def test_sensitive_columns_with_suffixes(self):
+        """Verify columns with _df1 and _df2 suffixes in intersect_rows are also hidden."""
+        df1 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 1, "b": 0}])
+        df2 = pd.DataFrame([{"a": 1, "b": 2}, {"a": 2, "b": 0}])
+        compare = PandasCompare(df1, df2, join_columns=["a"])
+        compare.hide_sensitive_columns(["b"])
+
+        ir = compare.intersect_rows.reset_index(drop=True)
+        # Both suffixed columns should be hidden
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+        # Match column should still be present and accessible
+        assert "b_match" in ir.columns
+
+    def test_hide_sensitive_columns_on_index_mode(self):
+        """Test with on_index=True to ensure index-based joins work correctly."""
+        df1 = pd.DataFrame({"b": [10, 20], "c": [100, 200]}, index=[1, 2])
+        df2 = pd.DataFrame({"b": [10, 30], "c": [100, 300]}, index=[1, 3])
+        compare = PandasCompare(df1, df2, on_index=True)
+        compare.hide_sensitive_columns(["b"])
+
+        # intersect_rows (index=1 matches)
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+        # c should not be hidden
+        assert ir.loc[0, "c_df1"] == 100
+        assert ir.loc[0, "c_df2"] == 100
+
+        # df1_unq_rows (index=2 only in df1)
+        df1_unq = compare.df1_unq_rows.reset_index(drop=True)
+        assert len(df1_unq) == 1
+        assert df1_unq.loc[0, "b"] == "*******"
+        assert df1_unq.loc[0, "c"] == 200
+
+        # df2_unq_rows (index=3 only in df2)
+        df2_unq = compare.df2_unq_rows.reset_index(drop=True)
+        assert len(df2_unq) == 1
+        assert df2_unq.loc[0, "b"] == "*******"
+        assert df2_unq.loc[0, "c"] == 300
+
+    def test_hide_sensitive_columns_with_ignore_spaces(self):
+        """Test interaction with ignore_spaces=True."""
+        df1 = pd.DataFrame([{"a": 1, "b": " hello "}, {"a": 2, "b": "world"}])
+        df2 = pd.DataFrame([{"a": 1, "b": "hello"}, {"a": 2, "b": "world "}])
+        compare = PandasCompare(df1, df2, join_columns=["a"], ignore_spaces=True)
+        compare.hide_sensitive_columns(["b"])
+
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+        # Verify report still renders
+        compare.report()
+
+    def test_hide_sensitive_columns_with_ignore_case(self):
+        """Test interaction with ignore_case=True."""
+        df1 = pd.DataFrame([{"a": 1, "b": "Hello"}, {"a": 2, "b": "WORLD"}])
+        df2 = pd.DataFrame([{"a": 1, "b": "hello"}, {"a": 2, "b": "world"}])
+        compare = PandasCompare(df1, df2, join_columns=["a"], ignore_case=True)
+        compare.hide_sensitive_columns(["b"])
+
+        ir = compare.intersect_rows.reset_index(drop=True)
+        assert ir.loc[0, "b_df1"] == "*******"
+        assert ir.loc[0, "b_df2"] == "*******"
+        # Verify report still renders
+        compare.report()
