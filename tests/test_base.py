@@ -17,6 +17,7 @@
 Tests for base.py
 """
 
+import logging
 import sys
 from pathlib import Path
 
@@ -370,6 +371,75 @@ def test_resolve_with_subdirectories(tmp_path, monkeypatch):
 
     assert template_dir == str(templates_dir)
     assert resolved_name == "subdir/test_template.j2"
+
+
+class TestSetAndValidateSensitiveColumns:
+    """Tests for BaseCompare._set_and_validate_sensitive_columns."""
+
+    @pytest.fixture()
+    def compare(self) -> TestCompareImplementation:
+        comp = TestCompareImplementation()
+        comp.df1 = pd.DataFrame({"a": [1], "b": [2], "c": [3]})
+        comp.df2 = pd.DataFrame({"a": [4], "b": [5], "c": [6]})
+        comp.cast_column_names_lower = False
+        return comp
+
+    def test_empty_list_normalized_to_none(
+        self, compare: TestCompareImplementation
+    ) -> None:
+        """Empty list should be normalized to None."""
+        compare._set_and_validate_sensitive_columns([])
+        assert compare.sensitive_columns is None
+
+    def test_none_handling(self, compare: TestCompareImplementation) -> None:
+        """None input should stay None."""
+        compare._set_and_validate_sensitive_columns(None)
+        assert compare.sensitive_columns is None
+
+    def test_valid_column_names(self, compare: TestCompareImplementation) -> None:
+        """Valid string column names should be accepted."""
+        compare._set_and_validate_sensitive_columns(["a", "b"])
+        assert compare.sensitive_columns == ["a", "b"]
+
+    def test_type_error_for_non_string(
+        self, compare: TestCompareImplementation
+    ) -> None:
+        """Non-string column names should raise TypeError."""
+        with pytest.raises(
+            TypeError, match="sensitive_columns must be a list of strings"
+        ):
+            compare._set_and_validate_sensitive_columns(["a", 123])  # type: ignore[list-item]
+
+    def test_value_error_for_duplicates(
+        self, compare: TestCompareImplementation
+    ) -> None:
+        """Duplicate column names should raise ValueError."""
+        with pytest.raises(ValueError, match="duplicate columns"):
+            compare._set_and_validate_sensitive_columns(["a", "a"])
+
+    def test_warning_for_columns_not_in_either_df(
+        self, compare: TestCompareImplementation, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Columns not found in either dataframe should emit a warning."""
+        with caplog.at_level(logging.WARNING, logger="datacompy.base"):
+            compare._set_and_validate_sensitive_columns(["a", "missing"])
+        assert "sensitive columns not found in either df1 or df2" in caplog.text
+        assert "missing" in caplog.text
+
+    def test_case_conversion_when_cast_lower(
+        self, compare: TestCompareImplementation
+    ) -> None:
+        """Column names should be lowered when cast_column_names_lower=True."""
+        compare.cast_column_names_lower = True
+        compare._set_and_validate_sensitive_columns(["A", "B"])
+        assert compare.sensitive_columns == ["a", "b"]
+
+    def test_case_preservation_when_not_cast_lower(
+        self, compare: TestCompareImplementation
+    ) -> None:
+        """Column names should be preserved when cast_column_names_lower=False."""
+        compare._set_and_validate_sensitive_columns(["A", "B"])
+        assert compare.sensitive_columns == ["A", "B"]
 
 
 def test_validate_tolerance_float() -> None:
