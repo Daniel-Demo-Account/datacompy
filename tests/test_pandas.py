@@ -1319,6 +1319,16 @@ def test_dupes_with_nulls():
             ),
             pd.Series([0, 0, 1]),
         ),
+        (
+            pd.DataFrame(
+                {"a": pd.Series([], dtype="int64"), "b": pd.Series([], dtype="int64")}
+            ),
+            pd.Series([], dtype="int64"),
+        ),
+        (
+            pd.DataFrame({"a": [1], "b": [2]}),
+            pd.Series([0]),
+        ),
     ],
 )
 def test_generate_id_within_group(dataframe, expected):
@@ -1337,6 +1347,13 @@ def test_generate_id_within_group(dataframe, expected):
 def test_generate_id_within_group_valueerror(dataframe, message):
     with raises(ValueError, match=message):
         generate_id_within_group(dataframe, ["a", "b"])
+
+
+def test_generate_id_within_group_single_join():
+    dataframe = pd.DataFrame({"a": [1, 1], "b": [2, 2]})
+    expected = pd.Series([0, 1])
+    actual = generate_id_within_group(dataframe, ["a"])
+    assert (actual == expected).all()
 
 
 def test_lower():
