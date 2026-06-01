@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import pandas as pd
+import polars as pl
 import pytest
 
 # Add parent directory to path to allow importing from datacompy
@@ -444,3 +445,88 @@ def test_get_column_tolerance_column_is_default():
     """Test get_column_tolerance returns the value for 'default' if column is literally 'default'."""
     tol_dict = {"default": 0.07}
     assert get_column_tolerance("default", tol_dict) == pytest.approx(0.07)
+
+
+# ---------------------------------------------------------------------------
+# df_to_str edge cases
+# ---------------------------------------------------------------------------
+
+
+def test_df_to_str_pandas_with_sample_count_truncates() -> None:
+    """Test df_to_str truncates pandas DataFrame when sample_count < len(df)."""
+    df = pd.DataFrame({"A": range(10), "B": range(10, 20)})
+    result = df_to_str(df, sample_count=3)
+    # Only first 3 rows should appear
+    assert "3" not in result or result.count("\n") < 10
+    lines = [line for line in result.strip().split("\n") if line.strip()]
+    # Header + 3 data rows
+    assert len(lines) == 4
+
+
+def test_df_to_str_pandas_sample_count_not_applied_when_unnecessary() -> None:
+    """Test df_to_str does not truncate when sample_count >= len(df)."""
+    df = pd.DataFrame({"A": [1, 2]})
+    result = df_to_str(df, sample_count=5)
+    lines = [line for line in result.strip().split("\n") if line.strip()]
+    # Header + 2 data rows
+    assert len(lines) == 3
+
+
+def test_df_to_str_polars_dataframe() -> None:
+    """Test df_to_str handles a Polars DataFrame via to_pandas path."""
+    df = pl.DataFrame({"X": [10, 20, 30], "Y": ["a", "b", "c"]})
+    result = df_to_str(df)
+    assert isinstance(result, str)
+    assert "10" in result
+    assert "30" in result
+
+
+def test_df_to_str_polars_with_sample_count() -> None:
+    """Test df_to_str truncates a Polars DataFrame when sample_count < len(df)."""
+    df = pl.DataFrame({"V": range(10)})
+    result = df_to_str(df, sample_count=2)
+    lines = [line for line in result.strip().split("\n") if line.strip()]
+    # Header + 2 data rows
+    assert len(lines) == 3
+
+
+# ---------------------------------------------------------------------------
+# validate_tolerance_parameter edge cases
+# ---------------------------------------------------------------------------
+
+
+def test_validate_tolerance_invalid_type() -> None:
+    """Test validate_tolerance_parameter raises TypeError for non-float/dict input."""
+    with pytest.raises(TypeError, match="must be a float or dictionary"):
+        validate_tolerance_parameter("not_a_number", "abs_tol")  # type: ignore
+
+
+def test_validate_tolerance_invalid_case_mode() -> None:
+    """Test validate_tolerance_parameter raises ValueError for invalid case_mode."""
+    with pytest.raises(ValueError, match="case_mode must be"):
+        validate_tolerance_parameter(0.1, "abs_tol", case_mode="invalid")
+
+
+def test_validate_tolerance_integer_input() -> None:
+    """Test validate_tolerance_parameter accepts plain int and converts to dict."""
+    result = validate_tolerance_parameter(5, "rel_tol")
+    assert result == {"default": 5.0}
+    assert isinstance(result["default"], float)
+
+
+def test_validate_tolerance_dict_with_integer_values() -> None:
+    """Test validate_tolerance_parameter converts integer dict values to float."""
+    result = validate_tolerance_parameter({"col1": 1, "col2": 2}, "abs_tol")
+    assert result == {"col1": 1.0, "col2": 2.0, "default": 0.0}
+    assert isinstance(result["col1"], float)
+
+
+# ---------------------------------------------------------------------------
+# _resolve_template_path — absolute nonexistent path
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_absolute_nonexistent_path() -> None:
+    """Test _resolve_template_path raises FileNotFoundError for missing absolute path."""
+    with pytest.raises(FileNotFoundError, match="Template file not found"):
+        _resolve_template_path("/tmp/nonexistent_template_path_12345.j2")
