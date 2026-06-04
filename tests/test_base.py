@@ -444,3 +444,183 @@ def test_get_column_tolerance_column_is_default():
     """Test get_column_tolerance returns the value for 'default' if column is literally 'default'."""
     tol_dict = {"default": 0.07}
     assert get_column_tolerance("default", tol_dict) == pytest.approx(0.07)
+
+
+# --- Additional coverage for validate_tolerance_parameter ---
+
+
+def test_validate_tolerance_invalid_type() -> None:
+    """Test that passing an invalid type raises TypeError."""
+    with pytest.raises(TypeError, match="abs_tol must be a float or dictionary"):
+        validate_tolerance_parameter("not_a_number", "abs_tol")  # type: ignore
+
+    with pytest.raises(TypeError, match="rel_tol must be a float or dictionary"):
+        validate_tolerance_parameter([0.1, 0.2], "rel_tol")  # type: ignore
+
+
+def test_validate_tolerance_invalid_case_mode() -> None:
+    """Test that an invalid case_mode raises ValueError."""
+    with pytest.raises(ValueError, match="case_mode must be"):
+        validate_tolerance_parameter(0.1, "abs_tol", case_mode="invalid")
+
+
+def test_validate_tolerance_integer_input() -> None:
+    """Test that integer input is coerced to float in the result dict."""
+    result = validate_tolerance_parameter(1, "abs_tol")
+    assert result == {"default": 1.0}
+    assert isinstance(result["default"], float)
+
+
+def test_validate_tolerance_dict_with_integer_values() -> None:
+    """Test that integer values in a dict are converted to float."""
+    tol_dict: Dict[str, float] = {"col1": 1, "col2": 2}
+    result = validate_tolerance_parameter(tol_dict, "abs_tol")
+    assert result == {"col1": 1.0, "col2": 2.0, "default": 0.0}
+    assert isinstance(result["col1"], float)
+
+
+# --- Additional coverage for _resolve_template_path ---
+
+
+def test_resolve_absolute_path_nonexistent():
+    """Test that an absolute path to a nonexistent file raises FileNotFoundError."""
+    with pytest.raises(FileNotFoundError, match="Template file not found"):
+        _resolve_template_path("/tmp/nonexistent_template_xyz123.j2")
+
+
+def test_resolve_default_report_template():
+    """Test resolving the default report template file that ships with the package."""
+    template_dir, template_file = _resolve_template_path("report_template.j2")
+    assert template_file == "report_template.j2"
+    assert Path(template_dir, template_file).exists()
+
+
+# --- Additional coverage for render() ---
+
+
+def test_render_with_default_report_template():
+    """Test render() can load and render the real report_template.j2 with minimal context."""
+    context = {
+        "df1_name": "left",
+        "df2_name": "right",
+        "df1_shape": (3, 4),
+        "df2_shape": (3, 4),
+        "column_count": 10,
+        "column_summary": {
+            "common_columns": 4,
+            "df1_unique": 0,
+            "df2_unique": 0,
+            "df1_name": "left",
+            "df2_name": "right",
+        },
+        "row_summary": {
+            "match_columns": "id",
+            "has_duplicates": False,
+            "abs_tol": 0.0,
+            "rel_tol": 0.0,
+            "common_rows": 3,
+            "df1_unique": 0,
+            "df2_unique": 0,
+            "df1_name": "left",
+            "df2_name": "right",
+            "equal_rows": 3,
+            "unequal_rows": 0,
+        },
+        "column_comparison": {
+            "unequal_columns": 0,
+            "equal_columns": 3,
+            "unequal_values": 0,
+        },
+        "mismatch_stats": {
+            "stats": [],
+            "samples": [],
+            "has_samples": False,
+            "has_mismatches": False,
+        },
+        "df1_unique_rows": {"has_rows": False, "rows": "", "columns": []},
+        "df2_unique_rows": {"has_rows": False, "rows": "", "columns": []},
+    }
+    result = render("report_template.j2", **context)
+    assert "DataComPy Comparison" in result
+    assert "left" in result
+    assert "right" in result
+
+
+def test_render_nonexistent_template_raises():
+    """Test that render() raises FileNotFoundError for a nonexistent template."""
+    with pytest.raises(FileNotFoundError):
+        render("totally_nonexistent_template_xyz.j2")
+
+
+# --- Additional coverage for _set_and_validate_sensitive_columns via BaseCompare ---
+
+
+def test_set_and_validate_sensitive_columns_cast_lower():
+    """Test that sensitive columns are lowered when cast_column_names_lower is True."""
+    test = TestCompareImplementation()
+    test.cast_column_names_lower = True
+    test.df1 = pd.DataFrame({"col_a": [1], "col_b": [2]})
+    test.df2 = pd.DataFrame({"col_a": [1], "col_b": [2]})
+
+    test._set_and_validate_sensitive_columns(["COL_A", "COL_B"])
+    assert test.sensitive_columns == ["col_a", "col_b"]
+
+
+def test_set_and_validate_sensitive_columns_none_normalization():
+    """Test that empty list is normalized to None."""
+    test = TestCompareImplementation()
+    test.cast_column_names_lower = False
+    test.df1 = pd.DataFrame({"a": [1]})
+    test.df2 = pd.DataFrame({"a": [1]})
+
+    test._set_and_validate_sensitive_columns([])
+    assert test.sensitive_columns is None
+
+    test._set_and_validate_sensitive_columns(None)
+    assert test.sensitive_columns is None
+
+
+def test_set_and_validate_sensitive_columns_warns_unused(caplog):
+    """Test that a warning is logged for columns not in either df."""
+    import logging
+
+    test = TestCompareImplementation()
+    test.cast_column_names_lower = False
+    test.df1 = pd.DataFrame({"a": [1], "b": [2]})
+    test.df2 = pd.DataFrame({"a": [1], "c": [3]})
+
+    with caplog.at_level(logging.WARNING):
+        test._set_and_validate_sensitive_columns(["x", "y"])
+    assert "sensitive columns not found in either df1 or df2" in caplog.text
+    assert "x" in caplog.text
+    assert "y" in caplog.text
+
+
+# --- Additional coverage for df_to_str ---
+
+
+def test_df_to_str_with_sample_count():
+    """Test that df_to_str respects sample_count and truncates."""
+    df = pd.DataFrame({"A": range(100), "B": range(100)})
+    result = df_to_str(df, sample_count=5)
+    # Should only have 5 data rows
+    lines = [line for line in result.strip().split("\n") if line.strip()]
+    # Header row + 5 data rows = 6 lines at most
+    assert len(lines) <= 7
+
+
+# --- Additional coverage for reveal_sensitive_columns NOP ---
+
+
+def test_reveal_sensitive_columns_nop():
+    """Test that reveal_sensitive_columns is a NOP when there are no sensitive columns."""
+    test = TestCompareImplementation()
+    test.cast_column_names_lower = False
+    test._sensitive_columns = None
+    test.column_stats = [{"column": "a", "unequal_cnt": 0}]
+    test.ignore_spaces = False
+    test.ignore_case = False
+
+    # Should not raise and should not clear column_stats
+    test.reveal_sensitive_columns()
+    assert test.column_stats == [{"column": "a", "unequal_cnt": 0}]
