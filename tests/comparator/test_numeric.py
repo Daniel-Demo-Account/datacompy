@@ -355,9 +355,12 @@ class TestPolarsNumericComparatorBoundary:
 # ===========================================================================
 
 
-import importlib.util
+try:
+    import importlib.util
 
-HAS_PYSPARK = importlib.util.find_spec("pyspark") is not None
+    HAS_PYSPARK = importlib.util.find_spec("pyspark") is not None
+except (ImportError, ModuleNotFoundError):
+    HAS_PYSPARK = False
 
 
 @pytest.mark.skipif(not HAS_PYSPARK, reason="pyspark not installed")
@@ -454,7 +457,10 @@ class TestSparkNumericComparatorBoundary:
 # ===========================================================================
 
 
-HAS_SNOWFLAKE = importlib.util.find_spec("snowflake.snowpark") is not None
+try:
+    HAS_SNOWFLAKE = importlib.util.find_spec("snowflake.snowpark") is not None
+except (ImportError, ModuleNotFoundError):
+    HAS_SNOWFLAKE = False
 
 
 @pytest.mark.skipif(not HAS_SNOWFLAKE, reason="snowflake.snowpark not installed")
