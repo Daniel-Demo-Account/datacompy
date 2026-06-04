@@ -129,3 +129,70 @@ def test_pandas_numeric_comparator_error_handling():
     col2 = pd.Series([1.0, 2.5, 3.0, 4.0])
     result = comparator.compare(col1, col2)
     assert result is None
+
+
+# --- Additional coverage for numeric comparator edge cases ---
+
+
+def test_pandas_numeric_comparator_one_side_nan():
+    """Test NaN on only one side is treated as a mismatch."""
+    comparator = PandasNumericComparator()
+    col1 = pd.Series([1.0, float("nan"), 3.0])
+    col2 = pd.Series([1.0, 2.0, 3.0])
+    result = comparator.compare(col1, col2)
+    assert result.tolist() == [True, False, True]
+
+
+def test_pandas_numeric_comparator_null_handling():
+    """Test that None/NaN on both sides is treated as a match."""
+    comparator = PandasNumericComparator()
+    col1 = pd.Series([None, 2.0, None], dtype="Float64")
+    col2 = pd.Series([None, 2.0, None], dtype="Float64")
+    result = comparator.compare(col1, col2)
+    assert result.tolist() == [True, True, True]
+
+
+def test_pandas_numeric_comparator_only_atol():
+    """Test comparison with only absolute tolerance specified."""
+    comparator = PandasNumericComparator()
+    col1 = pd.Series([1.0, 2.0, 3.0])
+    col2 = pd.Series([1.05, 2.15, 3.0])
+    result = comparator.compare(col1, col2, atol=0.1, rtol=0.0)
+    assert result.tolist() == [True, False, True]
+
+
+def test_pandas_numeric_comparator_only_rtol():
+    """Test comparison with only relative tolerance specified."""
+    comparator = PandasNumericComparator()
+    col1 = pd.Series([100.0, 200.0, 300.0])
+    col2 = pd.Series([101.0, 220.0, 300.0])
+    # rtol=0.05 means 5% of col2 value
+    result = comparator.compare(col1, col2, atol=0.0, rtol=0.05)
+    assert result.tolist() == [True, False, True]
+
+
+def test_polars_numeric_comparator_one_side_nan():
+    """Test NaN on only one side is treated as a mismatch for Polars."""
+    comparator = PolarsNumericComparator()
+    col1 = pl.Series([1.0, float("nan"), 3.0])
+    col2 = pl.Series([1.0, 2.0, 3.0])
+    result = comparator.compare(col1, col2)
+    assert result.to_list() == [True, False, True]
+
+
+def test_polars_numeric_comparator_null_handling():
+    """Test that null on both sides is treated as a match for Polars."""
+    comparator = PolarsNumericComparator()
+    col1 = pl.Series([None, 2.0, None], dtype=pl.Float64)
+    col2 = pl.Series([None, 2.0, None], dtype=pl.Float64)
+    result = comparator.compare(col1, col2)
+    assert result.to_list() == [True, True, True]
+
+
+def test_polars_numeric_comparator_only_atol():
+    """Test comparison with only absolute tolerance for Polars."""
+    comparator = PolarsNumericComparator()
+    col1 = pl.Series([1.0, 2.0, 3.0])
+    col2 = pl.Series([1.05, 2.15, 3.0])
+    result = comparator.compare(col1, col2, atol=0.1, rtol=0.0)
+    assert result.to_list() == [True, False, True]

@@ -2661,3 +2661,188 @@ def test_columns_with_mismatches_on_index():
     result = compare.columns_with_mismatches()
     # When on_index=True, join_columns is empty, so all mismatching columns should be returned
     assert result == ["age"]
+
+
+# =============================================================================
+# Additional tests for coverage gaps
+# =============================================================================
+
+
+def test_all_mismatch_no_mismatches():
+    """Test all_mismatch returns empty DataFrame when dataframes are identical."""
+    df1 = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
+    df2 = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    result = compare.all_mismatch()
+    assert isinstance(result, pd.DataFrame)
+    assert result.shape[0] == 0
+
+
+def test_all_mismatch_no_mismatches_ignore_matching_cols():
+    """Test all_mismatch with ignore_matching_cols=True on identical dataframes."""
+    df1 = pd.DataFrame({"id": [1, 2], "a": [10, 20], "b": ["x", "y"]})
+    df2 = pd.DataFrame({"id": [1, 2], "a": [10, 20], "b": ["x", "y"]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    result = compare.all_mismatch(ignore_matching_cols=True)
+    assert isinstance(result, pd.DataFrame)
+    assert result.shape[0] == 0
+
+
+def test_per_column_tolerance_cast_lower_false() -> None:
+    """Test per-column tolerance dict with cast_column_names_lower=False."""
+    df1 = pd.DataFrame({"ID": [1, 2], "ColA": [1.0, 2.0], "ColB": [10.0, 20.0]})
+    df2 = pd.DataFrame({"ID": [1, 2], "ColA": [1.05, 2.05], "ColB": [10.5, 20.5]})
+
+    compare = datacompy.PandasCompare(
+        df1,
+        df2,
+        join_columns=["ID"],
+        abs_tol={"ColA": 0.1, "ColB": 0.01},
+        cast_column_names_lower=False,
+    )
+
+    col_a_stats = next(
+        stat for stat in compare.column_stats if stat["column"] == "ColA"
+    )
+    col_b_stats = next(
+        stat for stat in compare.column_stats if stat["column"] == "ColB"
+    )
+    # ColA should match (tolerance 0.1, diff is 0.05)
+    assert col_a_stats["unequal_cnt"] == 0
+    # ColB should NOT match (tolerance 0.01, diff is 0.5)
+    assert col_b_stats["unequal_cnt"] > 0
+
+
+def test_per_column_relative_tolerance() -> None:
+    """Test per-column relative tolerance dict."""
+    df1 = pd.DataFrame({"id": [1, 2], "price": [100.0, 200.0], "qty": [10.0, 20.0]})
+    df2 = pd.DataFrame({"id": [1, 2], "price": [101.0, 202.0], "qty": [10.5, 20.5]})
+
+    compare = datacompy.PandasCompare(
+        df1,
+        df2,
+        join_columns=["id"],
+        rel_tol={"price": 0.02, "qty": 0.01},  # price 2%, qty 1%
+    )
+
+    price_stats = next(
+        stat for stat in compare.column_stats if stat["column"] == "price"
+    )
+    qty_stats = next(stat for stat in compare.column_stats if stat["column"] == "qty")
+    # price diff is 1-2%, within 2% tolerance
+    assert price_stats["unequal_cnt"] == 0
+    # qty diff is 2.5-5%, exceeds 1% tolerance
+    assert qty_stats["unequal_cnt"] > 0
+
+
+def test_sensitive_columns_in_only_one_df(caplog):
+    """Test hiding a column that exists in df1 but not df2."""
+    df1 = pd.DataFrame({"a": [1, 2], "b": [10, 20], "extra": [100, 200]})
+    df2 = pd.DataFrame({"a": [1, 2], "b": [10, 20]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["a"])
+
+    # "extra" is only in df1, but it shouldn't cause an error
+    compare.hide_sensitive_columns(["b"])
+    # The intersect_rows should mask "b" values
+    assert compare.intersect_rows.reset_index(drop=True).loc[0, "b_df1"] == "*******"
+    assert compare.intersect_rows.reset_index(drop=True).loc[0, "b_df2"] == "*******"
+
+
+def test_sensitive_columns_reveal_restores_values():
+    """Test that reveal_sensitive_columns round-trips correctly."""
+    df1 = pd.DataFrame({"a": [1, 2], "b": [10, 20]})
+    df2 = pd.DataFrame({"a": [1, 2], "b": [10, 25]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["a"])
+
+    compare.hide_sensitive_columns(["b"])
+    # Verify hidden
+    assert compare.intersect_rows.reset_index(drop=True).loc[0, "b_df1"] == "*******"
+
+    compare.reveal_sensitive_columns()
+    # Verify restored
+    assert compare.intersect_rows.reset_index(drop=True).loc[0, "b_df1"] == 10
+    assert compare.intersect_rows.reset_index(drop=True).loc[1, "b_df1"] == 20
+    assert compare.sensitive_columns is None
+
+
+def test_report_with_zero_mismatches():
+    """Test that report() renders correctly when there are zero mismatches."""
+    df1 = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
+    df2 = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    report = compare.report()
+    assert "DataComPy Comparison" in report
+    assert "Number of rows in common: 3" in report
+
+
+def test_report_with_sensitive_columns_hidden():
+    """Test that report() works correctly with sensitive columns masked."""
+    df1 = pd.DataFrame({"a": [1, 2], "b": [10, 20]})
+    df2 = pd.DataFrame({"a": [1, 2], "b": [10, 25]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["a"])
+    compare.hide_sensitive_columns(["b"])
+    report = compare.report()
+    assert "DataComPy Comparison" in report
+    # Masked values should appear in the report
+    assert "*******" in report
+
+
+def test_report_with_custom_template(tmp_path):
+    """Test that report() can use a custom template path."""
+    custom_template = tmp_path / "custom.j2"
+    custom_template.write_text(
+        "Custom Report: {{ df1_name }} vs {{ df2_name }}, rows={{ df1_shape[0] }}"
+    )
+
+    df1 = pd.DataFrame({"id": [1, 2], "val": [10, 20]})
+    df2 = pd.DataFrame({"id": [1, 2], "val": [10, 20]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    report = compare.report(template_path=str(custom_template))
+    assert "Custom Report: df1 vs df2, rows=2" in report
+
+
+def test_subset_identical_dataframes():
+    """Test subset() with identical dataframes returns True."""
+    df1 = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
+    df2 = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    assert compare.subset()
+
+
+def test_subset_df2_has_extra_column():
+    """Test subset() returns False when df2 has a column not in df1."""
+    df1 = pd.DataFrame({"id": [1, 2], "value": [10, 20]})
+    df2 = pd.DataFrame({"id": [1, 2], "value": [10, 20], "extra": [1, 2]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    assert not compare.subset()
+
+
+def test_subset_df2_has_extra_rows():
+    """Test subset() returns False when df2 has rows not in df1."""
+    df1 = pd.DataFrame({"id": [1, 2], "value": [10, 20]})
+    df2 = pd.DataFrame({"id": [1, 2, 3], "value": [10, 20, 30]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    assert not compare.subset()
+
+
+def test_matches_with_extra_columns_ignored():
+    """Test matches() with ignore_extra_columns=True."""
+    df1 = pd.DataFrame({"id": [1, 2], "value": [10, 20], "extra": [1, 2]})
+    df2 = pd.DataFrame({"id": [1, 2], "value": [10, 20]})
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    # Without ignoring extra columns, columns don't match
+    assert not compare.matches(ignore_extra_columns=False)
+    # With ignore_extra_columns, it should match
+    assert compare.matches(ignore_extra_columns=True)
+
+
+def test_save_html_report_via_compare(tmp_path):
+    """Test that report(html_file=...) saves an HTML report."""
+    df1 = pd.DataFrame({"id": [1, 2], "value": [10, 20]})
+    df2 = pd.DataFrame({"id": [1, 2], "value": [10, 25]})
+    html_path = str(tmp_path / "report.html")
+    compare = datacompy.PandasCompare(df1, df2, join_columns=["id"])
+    compare.report(html_file=html_path)
+    content = (tmp_path / "report.html").read_text()
+    assert "<html>" in content
+    assert "DataComPy Comparison" in content

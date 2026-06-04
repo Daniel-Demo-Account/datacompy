@@ -208,3 +208,56 @@ def test_polars_compare_non_array():
     comparator = PolarsArrayLikeComparator()
     result = comparator.compare(col1, col2)
     assert result is None
+
+
+# --- Additional coverage for array comparator edge cases ---
+
+
+def test_pandas_compare_empty_arrays():
+    """Test comparison with empty arrays."""
+    col1 = pd.Series([np.array([]), np.array([1, 2])])
+    col2 = pd.Series([np.array([]), np.array([1, 2])])
+    comparator = PandasArrayLikeComparator()
+    result = comparator.compare(col1, col2)
+    assert isinstance(result, pd.Series)
+    assert result.all()
+
+
+def test_pandas_compare_mixed_array_lengths():
+    """Test comparison with arrays of different inner lengths."""
+    col1 = pd.Series([np.array([1, 2, 3]), np.array([4, 5])])
+    col2 = pd.Series([np.array([1, 2, 3]), np.array([4, 5])])
+    comparator = PandasArrayLikeComparator()
+    result = comparator.compare(col1, col2)
+    assert isinstance(result, pd.Series)
+    assert result.all()
+
+
+def test_pandas_compare_single_element_arrays():
+    """Test comparison of single-element arrays."""
+    col1 = pd.Series([np.array([1]), np.array([2])])
+    col2 = pd.Series([np.array([1]), np.array([3])])
+    comparator = PandasArrayLikeComparator()
+    result = comparator.compare(col1, col2)
+    assert isinstance(result, pd.Series)
+    assert result.tolist() == [True, False]
+
+
+def test_polars_compare_empty_lists():
+    """Test Polars comparison with empty lists."""
+    col1 = pl.Series([[], [1, 2]], dtype=pl.List(pl.Int64))
+    col2 = pl.Series([[], [1, 2]], dtype=pl.List(pl.Int64))
+    comparator = PolarsArrayLikeComparator()
+    result = comparator.compare(col1, col2)
+    assert isinstance(result, pl.Series)
+    assert result.to_list() == [True, True]
+
+
+def test_polars_compare_nested_nulls():
+    """Test Polars comparison with null values in nested lists."""
+    col1 = pl.Series([[1, None, 3], [4, 5, 6]])
+    col2 = pl.Series([[1, None, 3], [4, 5, 7]])
+    comparator = PolarsArrayLikeComparator()
+    result = comparator.compare(col1, col2)
+    assert isinstance(result, pl.Series)
+    assert result.to_list() == [True, False]

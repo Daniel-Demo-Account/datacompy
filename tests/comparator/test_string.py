@@ -182,3 +182,66 @@ def test_pandas_compare_string_and_date_columns():
     date_col = pd.to_datetime(["2023-01-01", "2023-02-01", "2023-03-01"])
     result = pandas_compare_string_and_date_columns(str_col, date_col)
     assert result.tolist() == [False, False, True]
+
+
+# --- Additional coverage for string comparator edge cases ---
+
+
+def test_pandas_string_comparator_empty_strings():
+    """Test comparison of empty strings."""
+    comparator = PandasStringComparator()
+    col1 = pd.Series(["", "a", ""])
+    col2 = pd.Series(["", "a", "b"])
+    result = comparator.compare(col1, col2)
+    assert result.tolist() == [True, True, False]
+
+
+def test_pandas_string_comparator_whitespace_only():
+    """Test comparison with whitespace-only strings and ignore_space."""
+    comparator = PandasStringComparator()
+    col1 = pd.Series(["   ", " ", "abc"])
+    col2 = pd.Series(["", "", "abc"])
+    # Without ignore_space, whitespace-only vs empty should not match
+    result = comparator.compare(col1, col2, ignore_space=False)
+    assert result.tolist() == [False, False, True]
+    # With ignore_space, whitespace-only should match empty
+    result = comparator.compare(col1, col2, ignore_space=True)
+    assert result.tolist() == [True, True, True]
+
+
+def test_pandas_string_comparator_nan_vs_value():
+    """Test NaN vs a real value is treated as a mismatch."""
+    comparator = PandasStringComparator()
+    col1 = pd.Series(["a", float("nan"), "c"])
+    col2 = pd.Series(["a", "b", "c"])
+    result = comparator.compare(col1, col2)
+    assert result.tolist() == [True, False, True]
+
+
+def test_polars_string_comparator_empty_strings():
+    """Test Polars comparison of empty strings."""
+    comparator = PolarsStringComparator()
+    col1 = pl.Series(["", "a", ""])
+    col2 = pl.Series(["", "a", "b"])
+    result = comparator.compare(col1, col2)
+    assert result.to_list() == [True, True, False]
+
+
+def test_polars_string_comparator_whitespace_only():
+    """Test Polars comparison with whitespace-only strings and ignore_space."""
+    comparator = PolarsStringComparator()
+    col1 = pl.Series(["   ", " ", "abc"])
+    col2 = pl.Series(["", "", "abc"])
+    result = comparator.compare(col1, col2, ignore_space=False)
+    assert result.to_list() == [False, False, True]
+    result = comparator.compare(col1, col2, ignore_space=True)
+    assert result.to_list() == [True, True, True]
+
+
+def test_polars_string_comparator_none_vs_value():
+    """Test Polars: None vs a real value is treated as a mismatch."""
+    comparator = PolarsStringComparator()
+    col1 = pl.Series(["a", None, "c"])
+    col2 = pl.Series(["a", "b", "c"])
+    result = comparator.compare(col1, col2)
+    assert result.to_list() == [True, False, True]
