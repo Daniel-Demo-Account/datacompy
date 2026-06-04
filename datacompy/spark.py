@@ -39,6 +39,7 @@ from datacompy.base import (
     render,
     save_html_report,
     temp_column_name,
+    validate_column_names_for_sql,
     validate_tolerance_parameter,
 )
 from datacompy.comparator import (
@@ -448,6 +449,12 @@ class SparkSQLCompare(BaseCompare):
         )
 
         # NULL SAFE Outer join using ON
+        # Validate identifiers before SQL interpolation to prevent injection
+        validate_column_names_for_sql(params["on"], context="column")
+        validate_column_names_for_sql(
+            [self.df1_name, self.df2_name], context="dataframe name"
+        )
+
         df1.createOrReplaceTempView("df1")
         df2.createOrReplaceTempView("df2")
         on = " and ".join(

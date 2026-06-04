@@ -62,6 +62,7 @@ from datacompy.base import (
     get_column_tolerance,
     render,
     save_html_report,
+    validate_column_names_for_sql,
     validate_tolerance_parameter,
 )
 from datacompy.comparator import (
@@ -474,6 +475,12 @@ class SnowflakeCompare(BaseCompare):
             df2 = df2.withColumnRenamed(c, c + "_" + self.df2_name)
 
         # NULL SAFE Outer join, not possible with Snowpark Dataframe join
+        # Validate identifiers before SQL interpolation to prevent injection
+        validate_column_names_for_sql(temp_join_columns, context="column")
+        validate_column_names_for_sql(
+            [self.df1_name, self.df2_name], context="dataframe name"
+        )
+
         df1.createOrReplaceTempView("df1")
         df2.createOrReplaceTempView("df2")
         on = " and ".join(

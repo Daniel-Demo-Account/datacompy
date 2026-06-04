@@ -36,6 +36,7 @@ from datacompy.base import (
     render,
     save_html_report,
     temp_column_name,
+    validate_column_names_for_sql,
     validate_tolerance_parameter,
 )
 
@@ -444,3 +445,65 @@ def test_get_column_tolerance_column_is_default():
     """Test get_column_tolerance returns the value for 'default' if column is literally 'default'."""
     tol_dict = {"default": 0.07}
     assert get_column_tolerance("default", tol_dict) == pytest.approx(0.07)
+
+
+class TestValidateColumnNamesForSql:
+    """Tests for SQL injection protection via column name validation."""
+
+    def test_valid_simple_names(self):
+        validate_column_names_for_sql(["id", "name", "col1"], context="column")
+
+    def test_valid_underscore_names(self):
+        validate_column_names_for_sql(
+            ["first_name", "last_name", "__index"], context="column"
+        )
+
+    def test_valid_alphanumeric(self):
+        validate_column_names_for_sql(["col1", "ABC123", "x2y3z"], context="column")
+
+    def test_valid_single_character(self):
+        validate_column_names_for_sql(["a", "Z", "_"], context="column")
+
+    def test_rejects_semicolon_injection(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql(["id; DROP TABLE df1; --"], context="column")
+
+    def test_rejects_space_in_name(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql(["col name"], context="column")
+
+    def test_rejects_parentheses(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql(["col()"], context="column")
+
+    def test_rejects_dash(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql(["my-column"], context="column")
+
+    def test_rejects_dot(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql(["schema.table"], context="column")
+
+    def test_rejects_quotes(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql(["col'injection"], context="column")
+
+    def test_rejects_backtick(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql(["col`drop"], context="column")
+
+    def test_rejects_empty_string(self):
+        with pytest.raises(ValueError, match="Unsafe column name"):
+            validate_column_names_for_sql([""], context="column")
+
+    def test_context_in_error_message(self):
+        with pytest.raises(ValueError, match="dataframe name"):
+            validate_column_names_for_sql(
+                ["valid", "bad;name"], context="dataframe name"
+            )
+
+    def test_multiple_invalid_names_reported(self):
+        with pytest.raises(ValueError, match=r"bad;name.*also bad"):
+            validate_column_names_for_sql(
+                ["good", "bad;name", "also bad"], context="column"
+            )

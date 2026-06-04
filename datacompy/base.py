@@ -22,6 +22,7 @@ two dataframes.
 """
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections import Counter
 from pathlib import Path
@@ -531,3 +532,33 @@ def validate_tolerance_parameter(
         return result
 
     raise TypeError(f"{param_name} must be a float or dictionary")
+
+
+# Pattern allowing word characters (alphanumeric + underscore).
+_SAFE_SQL_IDENTIFIER = re.compile(r"^[\w]+$", re.UNICODE)
+
+
+def validate_column_names_for_sql(names: List[str], context: str = "column") -> None:
+    """Validate that identifiers are safe for SQL string interpolation.
+
+    Parameters
+    ----------
+    names : list of str
+        The identifier strings to validate (column names, dataframe names, etc.).
+    context : str, optional
+        A label used in error messages to describe what is being validated
+        (e.g. "column", "dataframe name").
+
+    Raises
+    ------
+    ValueError
+        If any name contains characters outside the allowed set
+        (word characters: letters, digits, underscore).
+    """
+    unsafe = [n for n in names if not _SAFE_SQL_IDENTIFIER.match(n)]
+    if unsafe:
+        raise ValueError(
+            f"Unsafe {context} name(s) detected: {unsafe}. "
+            f"Only alphanumeric characters and underscores are allowed "
+            f"in {context} names used in SQL queries."
+        )
